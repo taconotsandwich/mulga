@@ -45,16 +45,29 @@ import z3  # noqa: E402
 def prove_unsat(name: str, setup_fn) -> float:
     t0 = time.perf_counter()
     s = z3.Solver()
-    setup_fn(s)
-    res = s.check()
+    res = setup_fn(s)
+    if res is None:
+        res = s.check()
     dt = (time.perf_counter() - t0) * 1000.0
     if res != z3.unsat:
-        print(f"[FAIL] {name}: status={res} ({dt:.1f} ms)")
+        print(f"[FAIL] {name}: status={res} ({dt:.1f} ms)", flush=True)
         if res == z3.sat:
-            print("Counterexample:", s.model())
+            print("Counterexample:", s.model(), flush=True)
         sys.exit(1)
-    print(f"[PROVED UNSAT] {name:<68} ({dt:6.1f} ms)")
+    print(f"[PROVED UNSAT] {name:<68} ({dt:6.1f} ms)", flush=True)
     return dt
+
+
+def prove_all_unsat(subchecks) -> z3.CheckSatResult:
+    """Discharges a sequence of independent (constraints, negated_goal) sub-lemmas in fresh solvers."""
+    for constraints, goal in subchecks:
+        sub = z3.Solver()
+        sub.add(*constraints)
+        sub.add(goal)
+        res = sub.check()
+        if res != z3.unsat:
+            return res
+    return z3.unsat
 
 
 def fp_bit_eq_non_nan(a: z3.FPRef, b: z3.FPRef):
@@ -599,6 +612,12 @@ def qrot(q, v):
     )
 
 
+def qrot_ham(q, v):
+    """Exact Hamilton sandwich product `(q * (v, 0) * q^*).xyz` (proved identical to `qrot` on S^3)."""
+    r = qmul(qmul(q, (v[0], v[1], v[2], 0)), qconj(q))
+    return (r[0], r[1], r[2])
+
+
 def mat3_from_quat(q):
     x, y, z, w = q
     x2, y2, z2 = x + x, y + y, z + z
@@ -652,26 +671,30 @@ def vec_neq(a, b):
 
 
 def thm_alg_1_quat_so3_homomorphism_and_matrix_parity(s: z3.Solver):
-    """For all q1, q2 in S^3, p in R^3: |q1*q2|^2 == 1, (q1*q2)*p == q1*(q2*p), q1^**(q1*p) == p, Mat3(q1)*p == q1*p."""
+    """For all q1, q2 in S^3, p in R^3: |q1*q2|^2 == 1, qrot(q,p) == (q*(p,0)*q^*).xyz == Mat3(q)*p,
+       (q1*q2)*p == q1*(q2*p), and q1^**(q1*p) == p."""
     q1 = z3.Reals("q1x q1y q1z q1w")
     q2 = z3.Reals("q2x q2y q2z q2w")
     p = z3.Reals("px py pz")
-    s.add(sum(c * c for c in q1) == 1)
-    s.add(sum(c * c for c in q2) == 1)
+    u1 = sum(c * c for c in q1) == 1
+    u2 = sum(c * c for c in q2) == 1
 
-    q12 = qmul(q1, q2)
-    norm12 = sum(c * c for c in q12)
-    lhs_rot = qrot(q12, p)
-    rhs_rot = qrot(q1, qrot(q2, p))
-    inv_rot = qrot(qconj(q1), qrot(q1, p))
+    # Lemma 1a: On S^3, mulga's `qrot(q, p)` and `Mat3(q) * p` are identically equal to Hamilton `q*(p,0)*q^*` (zero scalar part).
+    ham1 = qmul(qmul(q1, (p[0], p[1], p[2], 0)), qconj(q1))
+    r1_p = qrot(q1, p)
     mat_rot = mat3_mul_vec(mat3_from_quat(q1), p)
 
-    s.add(z3.Or(
-        norm12 != 1,
-        vec_neq(lhs_rot, rhs_rot),
-        vec_neq(inv_rot, p),
-        vec_neq(mat_rot, qrot(q1, p)),
-    ))
+    # Lemma 1b: Norm closure, SO(3) rotation homomorphism, and conjugate inverse on S^3.
+    q12 = qmul(q1, q2)
+    norm12 = sum(c * c for c in q12)
+    lhs_rot = qrot_ham(q12, p)
+    rhs_rot = qrot_ham(q1, qrot_ham(q2, p))
+    inv_rot = qrot_ham(qconj(q1), qrot_ham(q1, p))
+
+    return prove_all_unsat([
+        ([u1], z3.Or(vec_neq((ham1[0], ham1[1], ham1[2]), r1_p), ham1[3] != 0, vec_neq(mat_rot, r1_p))),
+        ([u1, u2], z3.Or(norm12 != 1, vec_neq(lhs_rot, rhs_rot), vec_neq(inv_rot, p))),
+    ])
 
 
 def thm_alg_2_vqs_similarity_group_laws(s: z3.Solver):
@@ -682,33 +705,32 @@ def thm_alg_2_vqs_similarity_group_laws(s: z3.Solver):
     t1 = z3.Reals("vt1x vt1y vt1z")
     t2 = z3.Reals("vt2x vt2y vt2z")
     t3 = z3.Reals("vt3x vt3y vt3z")
-    s1, s2, s3 = z3.Reals("vs1 vs2 vs3")
+    s1, s2, s3, is1 = z3.Reals("vs1 vs2 vs3 vis1")
     p = z3.Reals("vpx vpy vpz")
 
     s.add(sum(c * c for c in q1) == 1, sum(c * c for c in q2) == 1, sum(c * c for c in q3) == 1)
-    s.add(s1 != 0, s2 != 0, s3 != 0)
+    s.add(s1 * is1 == 1, s2 != 0, s3 != 0)
 
     def vqs_apply(tr, pt):
         q, t, sc = tr
-        return vadd(qrot(q, vscale(pt, sc)), t)
+        return vadd(qrot_ham(q, vscale(pt, sc)), t)
 
     def vqs_mul(a, b):
         qa, ta, sa = a
         qb, tb, sb = b
-        return (qmul(qa, qb), vadd(ta, qrot(qa, vscale(tb, sa))), sa * sb)
+        return (qmul(qa, qb), vadd(ta, qrot_ham(qa, vscale(tb, sa))), sa * sb)
 
-    def vqs_inv(a):
-        qa, ta, sa = a
+    def vqs_inv(a, isa):
+        qa, ta, _sa = a
         iq = qconj(qa)
-        isc = 1 / sa
-        it = vscale(qrot(iq, vscale(ta, isc)), -1)
-        return (iq, it, isc)
+        it = vscale(qrot_ham(iq, vscale(ta, isa)), -1)
+        return (iq, it, isa)
 
     T1, T2, T3 = (q1, t1, s1), (q2, t2, s2), (q3, t3, s3)
     T12 = vqs_mul(T1, T2)
     T12_3 = vqs_mul(T12, T3)
     T1_23 = vqs_mul(T1, vqs_mul(T2, T3))
-    inv1 = vqs_inv(T1)
+    inv1 = vqs_inv(T1, is1)
 
     s.add(z3.Or(
         vec_neq(vqs_apply(T12, p), vqs_apply(T1, vqs_apply(T2, p))),
@@ -724,38 +746,44 @@ def thm_alg_3_vqv_exact_nonuniform_inverse_point(s: z3.Solver):
     q = z3.Reals("qqx qqy qqz qqw")
     t = z3.Reals("qtx qty qtz")
     sc = z3.Reals("qsx qsy qsz")
+    isc = z3.Reals("qisx qisy qisz")
     p = z3.Reals("qpx qpy qpz")
-    s.add(sum(c * c for c in q) == 1)
-    s.add(sc[0] != 0, sc[1] != 0, sc[2] != 0)
+    u = z3.Reals("qux quy quz")
+    unit_q = sum(c * c for c in q) == 1
+    inv_sc_eqs = [sc[i] * isc[i] == 1 for i in range(3)]
 
     def qvv_fwd(pt):
         scaled = (sc[0] * pt[0], sc[1] * pt[1], sc[2] * pt[2])
-        return vadd(qrot(q, scaled), t)
+        return vadd(qrot_ham(q, scaled), t)
 
     def qvv_inv_pt(pt):
-        unrot = qrot(qconj(q), vsub(pt, t))
-        return (unrot[0] / sc[0], unrot[1] / sc[1], unrot[2] / sc[2])
+        unrot = qrot_ham(qconj(q), vsub(pt, t))
+        return (unrot[0] * isc[0], unrot[1] * isc[1], unrot[2] * isc[2])
 
-    s.add(z3.Or(
-        vec_neq(qvv_inv_pt(qvv_fwd(p)), p),
-        vec_neq(qvv_fwd(qvv_inv_pt(p)), p),
-    ))
+    # Right inverse factors cleanly: s * (u * s^-1) == u and qrot(q, qrot(q^*, p - t)) + t == p.
+    rescaled = (sc[0] * (u[0] * isc[0]), sc[1] * (u[1] * isc[1]), sc[2] * (u[2] * isc[2]))
+    rot_roundtrip = vadd(qrot_ham(q, qrot_ham(qconj(q), vsub(p, t))), t)
+    return prove_all_unsat([
+        ([unit_q] + inv_sc_eqs, vec_neq(qvv_inv_pt(qvv_fwd(p)), p)),
+        (inv_sc_eqs, vec_neq(rescaled, u)),
+        ([unit_q], vec_neq(rot_roundtrip, p)),
+    ])
 
 
 def thm_alg_4a_vqm_mul_shear_homomorphism(s: z3.Solver):
     """For all arbitrary 3x3 scale/shear/reflection matrices M1, M2 and q1, q2 in S^3, t1, t2, p in R^3:
        Vqm::mul (`R3 = R2*R1`, `t3 = t2 + R2*(M2*t1)`, `M3 = (R1^T * M2 * R1) * M1`) satisfies (V2 * V1) * p == V2 * (V1 * p)."""
     # Part A: Exact S^3 quaternion + transpose matrix cancellation over all q1, q2 in S^3 and w = M2*(R1*(M1*p)) in R^3:
-    #         qrot(q2 * q1, Mat3(q1)^T * w) == qrot(q2, w).
+    #         Mat3(q1)^T * w == qrot_ham(q1^*, w) and qrot_ham(q2 * q1, Mat3(q1)^T * w) == qrot_ham(q2, w).
     q1 = z3.Reals("mq1x mq1y mq1z mq1w")
     q2 = z3.Reals("mq2x mq2y mq2z mq2w")
     w = z3.Reals("mwx mwy mwz")
-    s.add(sum(c * c for c in q1) == 1, sum(c * c for c in q2) == 1)
 
     r1 = mat3_from_quat(q1)
-    r1_t_w = mat3_mul_vec(mat3_transpose(r1), w)
-    rot_cancel_lhs = qrot(qmul(q2, q1), r1_t_w)
-    rot_cancel_rhs = qrot(q2, w)
+    m1_t_w = mat3_mul_vec(mat3_transpose(r1), w)
+    r1_t_w = qrot_ham(qconj(q1), w)
+    rot_cancel_lhs = qrot_ham(qmul(q2, q1), r1_t_w)
+    rot_cancel_rhs = qrot_ham(q2, w)
 
     # Part B: Full 12-DOF affine linearity over arbitrary M1, M2 in R^(3x3), t1, t2, p in R^3 and linear R2_op:
     t1 = z3.Reals("mt1x mt1y mt1z")
@@ -771,10 +799,10 @@ def thm_alg_4a_vqm_mul_shear_homomorphism(s: z3.Solver):
     lhs_b = vadd(t3_b, mat3_mul_vec(r2_lin, mat3_mul_vec(m2, u1)))
     rhs_b = vadd(t2, mat3_mul_vec(r2_lin, mat3_mul_vec(m2, vadd(t1, u1))))
 
-    s.add(z3.Or(
-        vec_neq(rot_cancel_lhs, rot_cancel_rhs),
-        vec_neq(lhs_b, rhs_b),
-    ))
+    return prove_all_unsat([
+        ([sum(c * c for c in q1) == 1, sum(c * c for c in q2) == 1], z3.Or(vec_neq(m1_t_w, r1_t_w), vec_neq(rot_cancel_lhs, rot_cancel_rhs))),
+        ([], vec_neq(lhs_b, rhs_b)),
+    ])
 
 
 def thm_alg_4b_vqm_exact_shear_group_inversion(s: z3.Solver):
@@ -972,50 +1000,53 @@ def thm_alg_7_vqv_vqs_group_left_right_inverse(s: z3.Solver):
     q = z3.Reals("gi_qx gi_qy gi_qz gi_qw")
     t = z3.Reals("gi_tx gi_ty gi_tz")
     sc = z3.Reals("gi_sx gi_sy gi_sz")
+    isc = z3.Reals("gi_isx gi_isy gi_isz")
     p = z3.Reals("gi_px gi_py gi_pz")
-    s.add(sum(c * c for c in q) == 1)
-    s.add(sc[0] != 0, sc[1] != 0, sc[2] != 0)
+    mid = z3.Reals("gi_mx gi_my gi_mz")
+    unit_q = sum(c * c for c in q) == 1
+    inv_sc_eqs = [sc[i] * isc[i] == 1 for i in range(3)]
 
     def vqv_apply(tr, pt):
         rq, rt, rs = tr
         scaled = (rs[0] * pt[0], rs[1] * pt[1], rs[2] * pt[2])
-        return vadd(qrot(rq, scaled), rt)
+        return vadd(qrot_ham(rq, scaled), rt)
 
     def vqv_inv_pt(tr, pt):
-        rq, rt, rs = tr
-        unrot = qrot(qconj(rq), vsub(pt, rt))
-        return (unrot[0] / rs[0], unrot[1] / rs[1], unrot[2] / rs[2])
+        rq, rt, irs = tr
+        unrot = qrot_ham(qconj(rq), vsub(pt, rt))
+        return (unrot[0] * irs[0], unrot[1] * irs[1], unrot[2] * irs[2])
 
     T = (q, t, sc)
-    left_vqv = vqv_inv_pt(T, vqv_apply(T, p))
-    right_vqv = vqv_apply(T, vqv_inv_pt(T, p))
+    T_inv_spec = (q, t, isc)
+    left_vqv = vqv_inv_pt(T_inv_spec, vqv_apply(T, p))
+    rescaled_mid = (sc[0] * (mid[0] * isc[0]), sc[1] * (mid[1] * isc[1]), sc[2] * (mid[2] * isc[2]))
+    rot_roundtrip = vadd(qrot_ham(q, qrot_ham(qconj(q), vsub(p, t))), t)
 
-    # Vqs group multiplication & inverse (uniform non-zero scale su = sc[0])
-    su = sc[0]
-    isu = 1 / su
+    # Vqs group multiplication & inverse (uniform non-zero scale su = sc[0], isu = isc[0])
+    su, isu = sc[0], isc[0]
     inv_q = qconj(q)
-    vqs_t_inv = vscale(qrot(inv_q, vscale(t, isu)), -1)
+    vqs_t_inv = vscale(qrot_ham(inv_q, vscale(t, isu)), -1)
 
     def vqs_mul(a, b):
         qa, ta, sa = a
         qb, tb, sb = b
-        return (qmul(qa, qb), vadd(ta, qrot(qa, vscale(tb, sa))), sa * sb)
+        return (qmul(qa, qb), vadd(ta, qrot_ham(qa, vscale(tb, sa))), sa * sb)
 
     def vqs_apply(tr, pt):
         rq, rt, rs = tr
-        return vadd(qrot(rq, vscale(pt, rs)), rt)
+        return vadd(qrot_ham(rq, vscale(pt, rs)), rt)
 
     Tvqs = (q, t, su)
     Tvqs_inv = (inv_q, vqs_t_inv, isu)
     left_vqs = vqs_apply(vqs_mul(Tvqs_inv, Tvqs), p)
     right_vqs = vqs_apply(vqs_mul(Tvqs, Tvqs_inv), p)
 
-    s.add(z3.Or(
-        vec_neq(left_vqv, p),
-        vec_neq(right_vqv, p),
-        vec_neq(left_vqs, p),
-        vec_neq(right_vqs, p),
-    ))
+    return prove_all_unsat([
+        ([unit_q] + inv_sc_eqs, vec_neq(left_vqv, p)),
+        (inv_sc_eqs, vec_neq(rescaled_mid, mid)),
+        ([unit_q], vec_neq(rot_roundtrip, p)),
+        ([unit_q, su * isu == 1], z3.Or(vec_neq(left_vqs, p), vec_neq(right_vqs, p))),
+    ])
 
 
 def thm_alg_8_camera_clip_depth_monotonicity(s: z3.Solver):
@@ -1052,7 +1083,7 @@ def thm_alg_8_camera_clip_depth_monotonicity(s: z3.Solver):
 
 
 def main():
-    print(f"Running mulga Z3 Formal Verification Suite (Z3 v{z3.get_version_string()})...")
+    print(f"Running mulga Z3 Formal Verification Suite (Z3 v{z3.get_version_string()})...", flush=True)
     t_start = time.perf_counter()
     verify_source_coupled_constants()
     theorems = [
