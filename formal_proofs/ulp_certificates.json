@@ -1,0 +1,92 @@
+{
+  "suite": "mulga Exhaustive 2^32 & 2^16 IEEE-754 Bit-Exact & 160-Bit MPFR ULP Certificates",
+  "target_arch": "x86_64-unknown-linux-gnu (x86-64-v3) + aarch64-unknown-linux-gnu (armv8.2-a+fp16)",
+  "reference_oracle": "GNU MPFR 4.2.0 (160-bit precision, MPFR_RNDN) + nfrechette/rtm v2.4.99",
+  "bit_exact_sweeps": [
+    { "function": "vector_unpack_half", "domain": "2^16 (65,536 u16 states)", "mismatches": 0 },
+    { "function": "vector_pack_half / pack_f32_slice_to_half", "domain": "2^32 (4,294,967,296 f32 states)", "mismatches": 0 },
+    { "function": "f32::round_bankers", "domain": "2^32 (4,294,967,296 f32 states)", "mismatches": 0 },
+    { "function": "f32::round_symmetric", "domain": "2^32 (4,294,967,296 f32 states)", "mismatches": 0 },
+    { "function": "f32::sqrt_reciprocal", "domain": "2^32 (4,294,967,296 f32 states)", "mismatches": 0 },
+    { "function": "f32::fraction", "domain": "2^32 (4,294,967,296 f32 states)", "mismatches": 0 },
+    { "function": "wide sqrt_f32 (IEEE-754 RNE, libmpfr.so.6.2.0 oracle)", "domain": "2^32 (4,294,967,296 f32 states)", "mismatches": 0, "max_mpfr_ulp": 0.500000 }
+  ],
+  "stratified_20m_mpfr_160bit_certificates": [
+    { "function": "sqrt_f64", "domain_states": 20000000, "max_mpfr_ulp": 0.500000, "special_nan_inf_mismatches": 0 },
+    { "function": "sincos_rtm (sin) f64", "domain_states": 20000000, "max_mpfr_ulp": 0.515324, "special_nan_inf_mismatches": 0 },
+    { "function": "sincos_rtm (cos) f64", "domain_states": 20000000, "max_mpfr_ulp": 0.515176, "special_nan_inf_mismatches": 0 },
+    { "function": "atan2f f32", "domain_states": 20000000, "max_mpfr_ulp": 1.452626, "special_nan_inf_mismatches": 0 },
+    { "function": "atan2 f64", "domain_states": 20000000, "max_mpfr_ulp": 0.522152, "special_nan_inf_mismatches": 0 }
+  ],
+  "transcendental_mpfr_2pow32_certificates": [
+    {
+      "function": "ScalarExt::sincos_rtm (sin) / libm::sinf",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.500900,
+      "worst_case_input_bits": "0x73A291C1",
+      "worst_case_output_bits": "0x3F4ECAFE",
+      "odd_symmetry_mismatches": 0,
+      "special_nan_inf_mismatches": 0
+    },
+    {
+      "function": "ScalarExt::sincos_rtm (cos) / libm::cosf",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.500900,
+      "worst_case_input_bits": "0x46756516",
+      "worst_case_output_bits": "0xBF668924",
+      "even_symmetry_mismatches": 0,
+      "special_nan_inf_mismatches": 0
+    },
+    {
+      "function": "libm::tanf",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.799857,
+      "worst_case_input_bits": "0x5170EC32",
+      "worst_case_output_bits": "0x40FFD53C",
+      "odd_symmetry_mismatches": 0,
+      "special_nan_inf_mismatches": 0
+    },
+    {
+      "function": "libm::asinf",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.742532,
+      "worst_case_input_bits": "0x3EF47C74",
+      "worst_case_output_bits": "0x3EFEE260",
+      "odd_symmetry_mismatches": 0,
+      "special_nan_inf_mismatches": 0
+    },
+    {
+      "function": "libm::acosf (QuatExt::near_identity)",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.917925,
+      "worst_case_input_bits": "0xBF001BC1",
+      "worst_case_output_bits": "0x40061296",
+      "special_nan_inf_mismatches": 0
+    },
+    {
+      "function": "libm::atanf",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.852108,
+      "worst_case_input_bits": "0x3F3133B9",
+      "worst_case_output_bits": "0x3F1B0000",
+      "odd_symmetry_mismatches": 0,
+      "special_nan_inf_mismatches": 0
+    },
+    {
+      "function": "libm::expf (ScalarExt::eerp)",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.910078,
+      "worst_case_input_bits": "0xC2171ADB",
+      "worst_case_output_bits": "0x243512A2",
+      "special_nan_inf_mismatches": 0
+    },
+    {
+      "function": "libm::logf (ScalarExt::eerp)",
+      "domain_states": 4294967296,
+      "max_mpfr_ulp": 0.834788,
+      "worst_case_input_bits": "0x3FB3E619",
+      "worst_case_output_bits": "0x3EAE443C",
+      "special_nan_inf_mismatches": 0
+    }
+  ]
+}

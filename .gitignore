@@ -1,0 +1,12 @@
+/target/
+**/node_modules/
+ts/dist/
+ts/pkg/
+ts/pkg-web/
+web/
+*.wasm
+*.o
+*.a
+*.so
+*.dylib
+.DS_Store

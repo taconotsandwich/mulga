@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: API Documentation (docs.rs)
+    url: https://docs.rs/mulga
+    about: Browse full Rust API documentation for mulga.
+  - name: Benchmarks vs. C++ RTM
+    url: https://github.com/taconotsandwich/mulga/blob/main/BENCHMARKS.md
+    about: View head-to-head speed, memory, and multi-ISA SIMD benchmarks.

@@ -1,0 +1,281 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  multi-isa-rust-matrix:
+    name: Multi-ISA Rust Matrix (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86-64-v3 (AVX2 + FMA + F16C)
+            os: ubuntu-latest
+            rustflags: ""
+          - label: Linux x86-64-v1 (Pure SSE2 Baseline)
+            os: ubuntu-latest
+            rustflags: "-C target-cpu=x86-64"
+          - label: Linux ARM64 (NEON + FP16)
+            os: ubuntu-24.04-arm
+            rustflags: ""
+          - label: macOS Apple Silicon (apple-m1 NEON + FP16)
+            os: macos-14
+            rustflags: ""
+          - label: Windows x64 MSVC (Vectorcall / C ABI)
+            os: windows-latest
+            rustflags: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Core crate tests (no_std, all-features, precise_math, FFI & WASM unit suites)
+        shell: bash
+        run: |
+          if [[ -n "${{ matrix.rustflags }}" ]]; then
+            export RUSTFLAGS="${{ matrix.rustflags }}"
+          fi
+          cargo test --locked -p mulga --no-default-features --lib --test behavior_parity
+          cargo test --locked -p mulga --all-features --lib --test behavior_parity
+          cargo test --locked -p mulga --all-features --doc
+          cargo test --locked -p mulga --features precise_math --lib --test behavior_parity
+          cargo test --locked -p mulga-ffi --lib
+          cargo test --locked -p mulga-wasm --lib
+
+      - name: Clippy, Rustdoc & crates.io package verification
+        if: matrix.label == 'Linux x86-64-v3 (AVX2 + FMA + F16C)'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
+          cargo package --locked -p mulga
+
+  c-rtm-catch2-parity:
+    name: Pure C11 ABI, FTZ/DAZ & 4,211 Upstream Catch2 Assertions (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86-64-v3 (AVX2 + FMA + F16C)
+            os: ubuntu-latest
+            rustflags: ""
+            extra_cflags: ""
+          - label: Linux x86-64-v1 (SSE2-Only)
+            os: ubuntu-latest
+            rustflags: "-C target-cpu=x86-64"
+            extra_cflags: "-mno-avx -mno-fma -mno-f16c"
+          - label: Linux ARM64 (armv8.2-a+fp16)
+            os: ubuntu-24.04-arm
+            rustflags: ""
+            extra_cflags: "-march=armv8.2-a+fp16"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Catch2 & run C11 ABI + 11 Upstream nfrechette/rtm Suites
+        shell: bash
+        env:
+          EXTRA_CFLAGS: ${{ matrix.extra_cflags }}
+          EXTRA_CXXFLAGS: ${{ matrix.extra_cflags }}
+        run: |
+          if [[ -n "${{ matrix.rustflags }}" ]]; then
+            export RUSTFLAGS="${{ matrix.rustflags }}"
+          fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq catch2
+          ./c_rtm_tests/run_c_tests.sh
+          cargo test --locked -p mulga --all-features --test cpp_rtm_differential --test stress_fuzz_rtm
+
+  wasm-differential-stress:
+    name: WASM SIMD128 Differential, Slice Bounds & 5.33M-Op Stress Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install WASI SDK, exact wasm-bindgen-cli & TypeScript dependencies
+        run: |
+          curl -fsSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz | tar -xz -C /tmp
+          WBG_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "${WBG_VER}" --locked
+          npm install --prefix ts --no-audit --no-fund
+
+      - name: Build mulga-wasm & C++ RTM oracle (+simd128) & run 5.33M stress suites
+        run: |
+          cargo build --locked -p mulga-wasm --target wasm32-unknown-unknown --release
+          cargo build --locked -p mulga-wasm --features stress-bench --target wasm32-unknown-unknown --release
+          wasm-bindgen target/wasm32-unknown-unknown/release/mulga_wasm.wasm --target nodejs --out-dir ts/pkg
+          /tmp/wasi-sdk-24.0-x86_64-linux/bin/clang++ --target=wasm32-wasi --sysroot=/tmp/wasi-sdk-24.0-x86_64-linux/share/wasi-sysroot -std=c++17 -O3 -msimd128 -fno-exceptions -fno-rtti -mexec-model=reactor -Wl,--export-dynamic -Icpp_rtm_oracle/includes cpp_rtm_oracle/rtm_oracle.cpp -o ts/pkg/cpp_rtm_oracle.wasm
+          ./ts/node_modules/.bin/tsc -p ts/tsconfig.json
+          node ts/dist/test.js
+          node ts/dist/stress.js
+
+  formal-verification:
+    name: Z3 (21 SMT Proofs), Kani (12 Harnesses), Miri, Codegen IR & Mutants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, aarch64-unknown-linux-gnu
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Nightly Miri (preserving stable default), Z3, WABT, QEMU & ARM64 Cross-Binutils
+        run: |
+          rustup toolchain install nightly --profile minimal -c miri -c rust-src
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-z3 wabt qemu-user gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+
+      - name: Discharge all 21 Z3 SMT theorems (QF_BV, Float32/Float64 QF_FP, Harrison Drift, QF_NRA)
+        run: python3 formal_proofs/verify_z3.py
+
+      - name: Run 12 Kani Rust Verifier proof harnesses
+        uses: model-checking/kani-github-action@v1
+        with:
+          args: -p mulga
+          rustflags: "--cfg glam_scalar_math"
+
+      - name: Run Miri Undefined-Behavior Interpreter across mulga, mulga-ffi & mulga-wasm
+        env:
+          MIRIFLAGS: "-Zmiri-disable-isolation"
+          PROPTEST_CASES: "8"
+        run: |
+          RUSTFLAGS="" cargo +nightly miri test --target riscv64gc-unknown-linux-gnu -p mulga --lib --test behavior_parity
+          RUSTFLAGS="-C target-cpu=x86-64" cargo +nightly miri test -p mulga-ffi --lib
+          RUSTFLAGS="-C target-cpu=x86-64" cargo +nightly miri test -p mulga-wasm --lib
+
+      - name: Verify Zero-Unwind FFI Disassembly, Multi-ISA SIMD Opcodes & Kani Scalar-MIR Equivalence
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: python3 formal_proofs/verify_codegen_ir.py --strict-ci
+
+      - name: Run 24-Mutant Workspace Semantic Mutation Audit (Enforce 0 Surviving Mutants)
+        run: python3 formal_proofs/run_mutation_audit.py
+
+  macos-and-ios:
+    name: macOS (Apple Silicon + Intel) & iOS (Device + Simulator)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim, wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install WABT (wasm2wat) on macOS
+        run: brew install wabt
+      - name: macOS Apple Silicon Rust, C/C++ FFI, WASM 0-fmaf & ARM64==WASM Equal-Bits
+        run: |
+          cargo test --locked -p mulga --no-default-features --lib
+          cargo test --locked --workspace --exclude mulga-wasm
+          cargo test --locked -p mulga-wasm --lib
+          CC=clang CXX=clang++ ./c_rtm_tests/run_c_tests.sh
+          cargo build --locked --release -p mulga-ffi --target x86_64-apple-darwin
+          RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --release -p mulga-wasm --target wasm32-unknown-unknown
+          python3 formal_proofs/verify_codegen_ir.py --strict-ci --extra-ffi macos-x86_64=target/x86_64-apple-darwin/release/libmulga_ffi.a
+      - name: iOS (aarch64-apple-ios & aarch64-apple-ios-sim) no_std, FFI Zero-Unwind & Simulator C ABI
+        run: |
+          cargo check --locked -p mulga --no-default-features --target aarch64-apple-ios
+          cargo check --locked -p mulga --no-default-features --target aarch64-apple-ios-sim
+          cargo build --locked --release -p mulga-ffi --target aarch64-apple-ios
+          cargo build --locked --release -p mulga-ffi --target aarch64-apple-ios-sim
+          python3 formal_proofs/verify_codegen_ir.py --only-extra-ffi \
+            --extra-ffi ios-arm64=target/aarch64-apple-ios/release/libmulga_ffi.a \
+            --extra-ffi ios-sim-arm64=target/aarch64-apple-ios-sim/release/libmulga_ffi.a
+          IOS_SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          xcrun --sdk iphonesimulator clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -isysroot "${IOS_SIM_SDK}" -mios-simulator-version-min=15.0 \
+            -Icrates/mulga-ffi/include c_rtm_tests/test_pure_c_abi.c \
+            target/aarch64-apple-ios-sim/release/libmulga_ffi.a -lpthread -lm \
+            -o /tmp/ios_sim_c_abi_test
+          file /tmp/ios_sim_c_abi_test | grep -E "Mach-O 64-bit executable arm64"
+
+  windows-x64-and-arm64:
+    name: Windows (x64 MSVC, ARM64 MSVC & MinGW C/C++ FFI)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, x86_64-pc-windows-gnu
+      - name: Windows MSVC Rust Suites (no_std, std, FFI & WASM unit tests)
+        run: |
+          cargo test --locked -p mulga --no-default-features --lib
+          cargo test --locked --workspace --exclude mulga-wasm
+          cargo test --locked -p mulga-wasm --lib
+      - name: Windows x64 & ARM64 MSVC FFI Build + Zero-Unwind COFF Disassembly
+        shell: bash
+        run: |
+          cargo check --locked -p mulga --no-default-features --target aarch64-pc-windows-msvc
+          cargo build --locked --release -p mulga-ffi --target x86_64-pc-windows-msvc
+          cargo build --locked --release -p mulga-ffi --target aarch64-pc-windows-msvc
+          export PATH="/c/Program Files/LLVM/bin:$PATH"
+          python3 formal_proofs/verify_codegen_ir.py --only-extra-ffi \
+            --extra-ffi win-x64-msvc=target/x86_64-pc-windows-msvc/release/mulga_ffi.lib \
+            --extra-ffi win-arm64-msvc=target/aarch64-pc-windows-msvc/release/mulga_ffi.lib
+      - name: Setup MSYS2 MinGW-w64 Toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: Execute C/C++ FFI Suite on Windows (x86_64-pc-windows-gnu)
+        shell: msys2 {0}
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          CARGO_BUILD_TARGET=x86_64-pc-windows-gnu CC=gcc CXX=g++ ./c_rtm_tests/run_c_tests.sh
+
+  android-arm64-and-x86_64:
+    name: Android NDK (aarch64-linux-android & x86_64-linux-android)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+      - name: Build Android no_std + FFI & Verify Zero-Unwind ELF + NDK C11 ABI Link
+        run: |
+          NDK_BIN="${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="${NDK_BIN}/x86_64-linux-android24-clang"
+          export PATH="${NDK_BIN}:$PATH"
+          cargo check --locked -p mulga --no-default-features --target aarch64-linux-android
+          cargo check --locked -p mulga --no-default-features --target x86_64-linux-android
+          cargo build --locked --release -p mulga-ffi --target aarch64-linux-android
+          cargo build --locked --release -p mulga-ffi --target x86_64-linux-android
+          python3 formal_proofs/verify_codegen_ir.py --only-extra-ffi \
+            --extra-ffi android-arm64=target/aarch64-linux-android/release/libmulga_ffi.a \
+            --extra-ffi android-x86_64=target/x86_64-linux-android/release/libmulga_ffi.a
+          COMPILE_ONLY=1 CARGO_BUILD_TARGET=aarch64-linux-android \
+            CC="${NDK_BIN}/aarch64-linux-android24-clang" \
+            CXX="${NDK_BIN}/aarch64-linux-android24-clang++" \
+            ./c_rtm_tests/run_c_tests.sh
+
+  msrv:
+    name: MSRV (Rust 1.90.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify MSRV library builds (no_std & all-features)
+        run: |
+          cargo check --locked -p mulga --no-default-features --lib
+          cargo check --locked -p mulga --all-features --lib

@@ -1,0 +1,64 @@
+name: Bug / Parity Report
+description: Report a bug, numerical discrepancy against upstream nfrechette/rtm, or build issue.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pull requests are disabled on this repository — thank you for reporting bugs and parity discrepancies here with a minimal reproducer.
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected component
+      options:
+        - mulga (Rust crate)
+        - mulga-ffi (C11 ABI)
+        - mulga-wasm (WebAssembly / TS)
+        - Documentation / CI
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating System / Runtime
+      description: OS & version (or browser / Node.js version for WASM).
+      placeholder: "e.g. macOS 15.2, Ubuntu 24.04 (Linux 6.8), Windows 11 24H2, Node.js 22"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Computer Hardware (CPU, Architecture & RAM)
+      description: CPU model, architecture / SIMD level, and RAM if relevant.
+      placeholder: "e.g. Apple M3 (aarch64 NEON+FP16, 16 GB), Ryzen 9 7950X (x86-64-v3 AVX2+FMA, 32 GB)"
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Crate & Toolchain Info
+      description: Fill in the crate version, compiler, target triple, flags, and Cargo features.
+      value: |
+        - mulga version: 0.1.0
+        - rustc --version: 
+        - Target triple: 
+        - RUSTFLAGS / target-cpu: 
+        - Cargo features: (e.g. default / --no-default-features / precise_math / serde)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Expected vs. actual behavior
+      description: Describe what went wrong, including expected upstream RTM v2.4.99 values if this is a parity issue.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproducer
+      description: Smallest Rust / C / JS snippet or input values that trigger the issue.
+      render: rust
+    validations:
+      required: false

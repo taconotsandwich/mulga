@@ -1,0 +1,20 @@
+[package]
+name = "mulga-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "C ABI bindings (staticlib/cdylib) for mulga, enabling direct verification against unmodified C/C++ Realtime Math (rtm) Catch2 test suites."
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+mulga = { path = "../mulga", default-features = false }
+libm = "0.2"
+
+[features]
+default = ["std"]
+std = ["mulga/std"]

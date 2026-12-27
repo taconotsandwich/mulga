@@ -1,0 +1,40 @@
+[package]
+name = "mulga"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/mulga"
+readme = "README.md"
+description = "Safe, no_std realtime transform & quantization math crate built on glam/glamx with RTM v2.4 behavioral parity"
+keywords = ["math", "simd", "gamedev", "animation", "no_std"]
+categories = ["algorithms", "game-development", "mathematics", "no-std", "science"]
+
+[features]
+default = ["std"]
+std = ["alloc", "glam/std", "glamx/std", "approx/std", "half/std"]
+alloc = ["half/alloc"]
+mint = ["glam/mint"]
+serde = ["dep:serde", "glam/serde", "glamx/serde", "half/serde"]
+precise_math = []
+
+[dependencies]
+glam = { version = "0.33", default-features = false, features = ["nostd-libm", "f64", "integer-types", "bytemuck", "approx"] }
+glamx = { version = "0.3", default-features = false, features = ["nostd-libm", "f64", "integer-types", "bytemuck", "approx"] }
+bytemuck = { version = "1.25", default-features = false, features = ["derive", "min_const_generics"] }
+half = { version = "2.7", default-features = false, features = ["bytemuck"] }
+libm = { version = "0.2", default-features = false }
+wide = { version = "1.8", default-features = false }
+approx = { version = "0.5", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
+
+[dev-dependencies]
+proptest = "1.6"
+serde_json = "1.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[package.metadata.docs.rs]
+all-features = true
