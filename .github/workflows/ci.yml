@@ -146,11 +146,10 @@ jobs:
       - name: Discharge all 21 Z3 SMT theorems (QF_BV, Float32/Float64 QF_FP, Harrison Drift, QF_NRA)
         run: python3 formal_proofs/verify_z3.py
 
-      - name: Run 12 Kani Rust Verifier proof harnesses
+      - name: Run 14 Kani Rust Verifier proof harnesses
         uses: model-checking/kani-github-action@v1
         with:
-          args: -p mulga
-          rustflags: "--cfg glam_scalar_math"
+          args: -p mulga -j
 
       - name: Run Miri Undefined-Behavior Interpreter across mulga, mulga-ffi & mulga-wasm
         env:

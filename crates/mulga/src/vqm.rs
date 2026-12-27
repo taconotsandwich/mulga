@@ -14,8 +14,8 @@ use approx::{AbsDiffEq, RelativeEq, UlpsEq};
 use bytemuck::{Pod, Zeroable};
 use core::ops::{Add, Mul, MulAssign};
 use glam::{
-    Affine3A, BVec4A, DAffine3, DMat3, DMat4, DQuat, DVec3, DVec4, Mat3, Mat3A, Mat4, Quat, Vec3,
-    Vec3A, Vec3Swizzles, Vec4, Vec4Swizzles,
+    Affine3A, DAffine3, DMat3, DMat4, DQuat, DVec3, DVec4, Mat3, Mat3A, Mat4, Quat, Vec3, Vec3A,
+    Vec3Swizzles, Vec4, Vec4Swizzles,
 };
 use glamx::{DPose3, DSvd3, Pose3, Pose3A, Svd3A};
 
@@ -211,7 +211,7 @@ impl Vqm {
 
     #[inline]
     fn pack_identity_m_a(translation: Vec3A, rotation: Quat) -> Self {
-        let xyz_mask = BVec4A::new(true, true, true, false);
+        let xyz_mask = [true, true, true, false].into();
         Self {
             rotation,
             translation_m22: Vec4::select(
@@ -226,7 +226,7 @@ impl Vqm {
 
     #[inline]
     fn pack_raw_m(translation: Vec3, rotation: Quat, scale_shear: Mat3A) -> Self {
-        let xyz_mask = BVec4A::new(true, true, true, false);
+        let xyz_mask = [true, true, true, false].into();
         let z = scale_shear.z_axis;
         Self {
             rotation,
@@ -238,7 +238,7 @@ impl Vqm {
 
     #[inline]
     fn pack_raw_m_a(translation: Vec3A, rotation: Quat, scale_shear: Mat3A) -> Self {
-        let xyz_mask = BVec4A::new(true, true, true, false);
+        let xyz_mask = [true, true, true, false].into();
         let z = scale_shear.z_axis;
         Self {
             rotation,
@@ -771,7 +771,7 @@ impl Vqm {
 #[inline(always)]
 #[allow(clippy::inline_always)]
 fn vqm_mul_general(lhs: Vqm, rhs: Vqm, rotation: Quat) -> Vqm {
-    let xyz_mask = BVec4A::new(true, true, true, false);
+    let xyz_mask = [true, true, true, false].into();
     let z2 = lhs
         .x_col_m02
         .wwww()
@@ -827,7 +827,7 @@ impl Mul<Vqm> for Vqm {
     fn mul(self, rhs: Self) -> Self {
         let rotation = crate::vqv::quat_mul_fast(self.rotation, rhs.rotation);
         if self.has_identity_scale_shear() {
-            let xyz_mask = BVec4A::new(true, true, true, false);
+            let xyz_mask = [true, true, true, false].into();
             let t = crate::vqv::quat_rotate_add_fast(
                 self.rotation,
                 rhs.translation_a(),

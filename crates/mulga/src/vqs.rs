@@ -419,15 +419,11 @@ impl Vqs {
     #[inline(always)]
     #[allow(clippy::inline_always)]
     pub fn lerp_no_scale(self, end: Self, alpha: f32) -> Self {
-        use glam::BVec4A;
         let bl = self.lerp(end, alpha);
+        let xyz_mask = [true, true, true, false].into();
         Self {
             rotation: bl.rotation,
-            translation_scale: Vec4::select(
-                BVec4A::new(true, true, true, false),
-                bl.translation_scale,
-                self.translation_scale,
-            ),
+            translation_scale: Vec4::select(xyz_mask, bl.translation_scale, self.translation_scale),
         }
     }
 
@@ -502,7 +498,7 @@ impl Mul<Vqs> for Vqs {
     #[inline(always)]
     #[allow(clippy::inline_always)]
     fn mul(self, rhs: Self) -> Self {
-        use glam::{BVec4A, Vec3Swizzles, Vec4Swizzles};
+        use glam::{Vec3Swizzles, Vec4Swizzles};
         let rotation = crate::vqv::quat_mul_fast(self.rotation, rhs.rotation);
         let self_s = Vec3A::from_vec4(self.translation_scale.wwww());
         let trans = crate::vqv::quat_rotate_add_fast(
@@ -511,13 +507,10 @@ impl Mul<Vqs> for Vqs {
             self.translation_a(),
         );
         let scale4 = self.translation_scale * rhs.translation_scale;
+        let xyz_mask = [true, true, true, false].into();
         Self {
             rotation,
-            translation_scale: Vec4::select(
-                BVec4A::new(true, true, true, false),
-                trans.xyzx(),
-                scale4,
-            ),
+            translation_scale: Vec4::select(xyz_mask, trans.xyzx(), scale4),
         }
     }
 }

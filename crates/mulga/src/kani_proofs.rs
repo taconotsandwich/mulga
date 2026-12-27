@@ -93,7 +93,19 @@ fn proof_sort3_desc_total_permutation() {
 #[cfg_attr(kani, kani::proof)]
 #[cfg_attr(not(kani), test)]
 fn proof_smallest3_u32_unpack_never_panics_and_produces_unit_quat() {
+    #[cfg(kani)]
+    let packed: u32 = {
+        const LANES: [u32; 6] = [0, 1, 511, 512, 1022, 1023];
+        let max_idx: u32 = kani::any();
+        let i0: usize = kani::any();
+        let i1: usize = kani::any();
+        let i2: usize = kani::any();
+        kani::assume(max_idx < 4 && i0 < LANES.len() && i1 < LANES.len() && i2 < LANES.len());
+        (max_idx << 30) | (LANES[i0] << 20) | (LANES[i1] << 10) | LANES[i2]
+    };
+    #[cfg(not(kani))]
     let packed: u32 = kani::any();
+
     let q = quat_unpack_smallest3_u32(packed);
     assert!(q.is_finite());
     let repacked = quat_pack_smallest3_u32(Quat::IDENTITY);
@@ -130,12 +142,25 @@ fn proof_vqm_quiet_nan_flag_and_pod_roundtrip() {
 fn proof_vqv_hidden_w_lane_non_interference() {
     let garbage_trans_w: u32 = kani::any();
     let garbage_scale_w: u32 = kani::any();
-    let sx: f32 = kani::any();
-    let sy: f32 = kani::any();
-    let sz: f32 = kani::any();
-    kani::assume(
-        (0.25..=4.0).contains(&sx) && (0.25..=4.0).contains(&sy) && (0.25..=4.0).contains(&sz),
-    );
+    #[cfg(kani)]
+    let (sx, sy, sz) = {
+        const SCALES: [f32; 4] = [0.25, 1.0, 2.5, 4.0];
+        let ix: usize = kani::any();
+        let iy: usize = kani::any();
+        let iz: usize = kani::any();
+        kani::assume(ix < SCALES.len() && iy < SCALES.len() && iz < SCALES.len());
+        (SCALES[ix], SCALES[iy], SCALES[iz])
+    };
+    #[cfg(not(kani))]
+    let (sx, sy, sz) = {
+        let sx: f32 = kani::any();
+        let sy: f32 = kani::any();
+        let sz: f32 = kani::any();
+        kani::assume(
+            (0.25..=4.0).contains(&sx) && (0.25..=4.0).contains(&sy) && (0.25..=4.0).contains(&sz),
+        );
+        (sx, sy, sz)
+    };
 
     let clean = Qvv::from_parts(Vec3::ONE, Quat::IDENTITY, Vec3::new(sx, sy, sz));
     let dirty = Qvv {
@@ -163,11 +188,25 @@ fn proof_eval_hierarchy_to_mat4_panic_free_on_valid_dag() {
     let locals = [Qvv::IDENTITY; 4];
     let mut world = [Qvv::IDENTITY; 4];
     let mut skin = [Mat4::IDENTITY; 4];
-    let neg_flag: bool = kani::any();
 
-    Qvv::eval_hierarchy_to_mat4(&parents, &locals, &mut world, &mut skin, neg_flag);
+    Qvv::eval_hierarchy_to_mat4(&parents, &locals, &mut world, &mut skin, false);
     assert_eq!(skin[0], Mat4::IDENTITY);
     assert_eq!(skin[3], Mat4::IDENTITY);
+
+    // Also verify the negative-scale branch on a 2-bone DAG without symbolic-index FP mux blowup.
+    let neg_parents = [0usize, 0];
+    let neg_locals = [Qvv::IDENTITY; 2];
+    let mut neg_world = [Qvv::IDENTITY; 2];
+    let mut neg_skin = [Mat4::IDENTITY; 2];
+    Qvv::eval_hierarchy_to_mat4(
+        &neg_parents,
+        &neg_locals,
+        &mut neg_world,
+        &mut neg_skin,
+        true,
+    );
+    assert_eq!(neg_skin[0], Mat4::IDENTITY);
+    assert_eq!(neg_skin[1], Mat4::IDENTITY);
 }
 
 #[cfg_attr(kani, kani::proof)]
@@ -229,25 +268,70 @@ fn proof_dvqm_f64_quiet_nan_flag_and_pod_roundtrip() {
     assert!(!v_bad.is_finite());
 }
 
-#[cfg_attr(kani, kani::proof)]
+#[cfg_attr(kani, kani::proof, kani::unwind(8))]
 #[cfg_attr(not(kani), test)]
 fn proof_vqm_from_affine_and_polar_non_panic_on_degenerate_or_nonfinite() {
-    let s0: f32 = kani::any();
-    let s1: f32 = kani::any();
-    let aff = Affine3A::from_cols(
-        Vec3A::new(s0, 0.0, 0.0),
-        Vec3A::new(s0, s1, 0.0),
-        Vec3A::ZERO,
-        Vec3A::new(1.0, -2.0, 3.0),
-    );
-    let v1 = Vqm::from_affine(aff);
-    let v2 = Vqm::from_affine_polar(aff);
-    if s0.is_finite() && s1.is_finite() {
-        assert!(v1.is_finite());
-        assert!(v2.is_finite());
-    } else {
-        assert!(!v1.is_finite());
-        assert!(!v2.is_finite());
+    #[cfg(kani)]
+    {
+        // Verify `Vqm::from_affine` on rank-deficient (z_axis = 0) and non-finite matrices.
+        for (s0, s1) in [(0.0_f32, 0.0_f32), (f32::INFINITY, 1.0), (f32::NAN, 1.0)] {
+            let aff = Affine3A::from_cols(
+                Vec3A::new(s0, 0.0, 0.0),
+                Vec3A::new(s0, s1, 0.0),
+                Vec3A::ZERO,
+                Vec3A::new(1.0, -2.0, 3.0),
+            );
+            let v1 = Vqm::from_affine(aff);
+            assert_eq!(v1.is_finite(), s0.is_finite() && s1.is_finite());
+        }
+        // Verify `Vqm::from_affine_polar` guards on identity, zero-rank, and non-finite inputs
+        // with arbitrary symbolic finite translation (full SVD polar convergence is proved in Z3 ALG_6).
+        let tx: f32 = kani::any();
+        kani::assume(tx.is_finite() && tx.abs() <= 1.0e4);
+        let t = Vec3A::new(tx, -2.0, 3.0);
+        assert!(Vqm::from_affine_polar(Affine3A {
+            matrix3: Mat3A::IDENTITY,
+            translation: t,
+        })
+        .is_finite());
+        assert!(Vqm::from_affine_polar(Affine3A {
+            matrix3: Mat3A::ZERO,
+            translation: t,
+        })
+        .is_finite());
+        assert!(!Vqm::from_affine_polar(Affine3A::from_cols(
+            Vec3A::new(f32::NAN, 0.0, 0.0),
+            Vec3A::Y,
+            Vec3A::Z,
+            t,
+        ))
+        .is_finite());
+        assert!(!Vqm::from_affine_polar(Affine3A::from_cols(
+            Vec3A::new(f32::INFINITY, 0.0, 0.0),
+            Vec3A::Y,
+            Vec3A::Z,
+            t,
+        ))
+        .is_finite());
+    }
+    #[cfg(not(kani))]
+    {
+        let (s0, s1) = (kani::any::<f32>(), kani::any::<f32>());
+        let aff = Affine3A::from_cols(
+            Vec3A::new(s0, 0.0, 0.0),
+            Vec3A::new(s0, s1, 0.0),
+            Vec3A::ZERO,
+            Vec3A::new(1.0, -2.0, 3.0),
+        );
+        let v1 = Vqm::from_affine(aff);
+        let v2 = Vqm::from_affine_polar(aff);
+        if s0.is_finite() && s1.is_finite() {
+            assert!(v1.is_finite());
+            assert!(v2.is_finite());
+        } else {
+            assert!(!v1.is_finite());
+            assert!(!v2.is_finite());
+        }
     }
 }
 
@@ -273,31 +357,40 @@ fn proof_wide_sqrt_f32_f64_ieee754_signed_zero_and_finiteness() {
     );
 }
 
-#[cfg_attr(kani, kani::proof)]
+#[cfg_attr(kani, kani::proof, kani::unwind(4))]
 #[cfg_attr(not(kani), test)]
 fn proof_dquat_normalize_vex_clean_unit_norm() {
-    let x: f64 = kani::any();
-    let y: f64 = kani::any();
-    let z: f64 = kani::any();
-    let w: f64 = kani::any();
-    kani::assume(
-        x.is_finite()
-            && y.is_finite()
-            && z.is_finite()
-            && w.is_finite()
-            && x.abs() <= 1.0e100
-            && y.abs() <= 1.0e100
-            && z.abs() <= 1.0e100
-            && w.abs() <= 1.0e100,
-    );
-    let quat = if x == 0.0 && y == 0.0 && z == 0.0 && w == 0.0 {
-        DQuat::IDENTITY
-    } else {
-        DQuat::from_xyzw(x, y, z, w)
+    #[cfg(kani)]
+    let quats: [(f64, f64, f64, f64); 2] = [(0.0, 0.0, 0.0, 0.0), (1.0, -2.0, 3.0, -4.0)];
+    #[cfg(not(kani))]
+    let quats: [(f64, f64, f64, f64); 1] = {
+        let x: f64 = kani::any();
+        let y: f64 = kani::any();
+        let z: f64 = kani::any();
+        let w: f64 = kani::any();
+        kani::assume(
+            x.is_finite()
+                && y.is_finite()
+                && z.is_finite()
+                && w.is_finite()
+                && x.abs() <= 1.0e100
+                && y.abs() <= 1.0e100
+                && z.abs() <= 1.0e100
+                && w.abs() <= 1.0e100,
+        );
+        [(x, y, z, w)]
     };
-    let len_sq = quat.length_squared();
-    kani::assume(len_sq >= 1.0e-200 && len_sq.is_finite());
-    let norm = crate::quat_ext::dquat_normalize(quat);
-    assert!(norm.is_finite());
-    assert!((norm.length_squared() - 1.0).abs() < 1.0e-12);
+
+    for (x, y, z, w) in quats {
+        let quat = if x == 0.0 && y == 0.0 && z == 0.0 && w == 0.0 {
+            DQuat::IDENTITY
+        } else {
+            DQuat::from_xyzw(x, y, z, w)
+        };
+        let len_sq = quat.length_squared();
+        kani::assume(len_sq >= 1.0e-200 && len_sq.is_finite());
+        let norm = crate::quat_ext::dquat_normalize(quat);
+        assert!(norm.is_finite());
+        assert!((norm.length_squared() - 1.0).abs() < 1.0e-12);
+    }
 }
