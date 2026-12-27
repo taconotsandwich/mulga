@@ -214,7 +214,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, x86_64-pc-windows-gnullvm
+          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, x86_64-pc-windows-gnullvm, wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Windows MSVC Rust Suites (no_std, std, FFI & WASM unit tests)
         run: |
           cargo test --locked -p mulga --no-default-features --lib
@@ -230,6 +233,9 @@ jobs:
           python3 formal_proofs/verify_codegen_ir.py --only-extra-ffi \
             --extra-ffi win-x64-msvc=target/x86_64-pc-windows-msvc/release/mulga_ffi.lib \
             --extra-ffi win-arm64-msvc=target/aarch64-pc-windows-msvc/release/mulga_ffi.lib
+      - name: Windows x64 MSVC == WASM SIMD128 Equal-Bits Gate
+        shell: bash
+        run: python3 formal_proofs/verify_codegen_ir.py --only-bit-parity --strict-ci
       - name: Setup MSYS2 CLANG64 (UCRT) Toolchain
         uses: msys2/setup-msys2@v2
         with:
