@@ -25,7 +25,7 @@ MUTANTS = [
         "M01_scalar_f32_fraction_signed_zero",
         "crates/mulga/src/scalar.rs",
         "(self - glam::Vec4::splat(self).floor().x) + 0.0",
-        "(self - glam::Vec4::splat(self).floor().x)",
+        "(self - glam::Vec4::splat(self).floor().x).copysign(self)",
         ["-p", "mulga", "--test", "behavior_parity"],
     ),
     (
@@ -111,8 +111,8 @@ MUTANTS = [
     (
         "M13_camera_lh_z_range_directx_0_1",
         "crates/mulga/src/camera.rs",
-        "glam::camera::lh::proj::directx::perspective(",
-        "glam::camera::lh::proj::opengl::perspective(",
+        "let r = far_distance / (far_distance - near_distance);",
+        "let r = (far_distance + near_distance) / (far_distance - near_distance);",
         ["-p", "mulga", "--test", "behavior_parity"],
     ),
     # --- crates/mulga/src/vqs.rs ---
@@ -141,7 +141,7 @@ MUTANTS = [
     (
         "M17_vqv_to_mat4_w_lane_hygiene",
         "crates/mulga/src/vqv.rs",
-        "Vec4::select(xyz_mask, self.translation.xyzx(), Vec4::W),",
+        "self.translation.extend(1.0),",
         "Vec4::from(self.translation) + Vec4::W,",
         ["-p", "mulga", "--test", "behavior_parity"],
     ),
