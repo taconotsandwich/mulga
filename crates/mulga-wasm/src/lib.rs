@@ -763,7 +763,7 @@ impl WasmQvv {
     #[must_use]
     pub fn transform_points_batch(&self, points_xyz: &[f32]) -> Box<[f32]> {
         let mut out = Vec::with_capacity(points_xyz.len());
-        for chunk in points_xyz.chunks_exact(3) {
+        for chunk in points_xyz.as_chunks::<3>().0 {
             let p = self
                 .0
                 .transform_point3(Vec3::new(chunk[0], chunk[1], chunk[2]));

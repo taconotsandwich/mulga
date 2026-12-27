@@ -676,17 +676,12 @@ pub fn quat_normalize_4_deterministic(q: [Quat; 4]) -> [Quat; 4] {
 #[inline]
 pub fn quat_normalize_slice_deterministic(src: &[Quat], dst: &mut [Quat]) {
     let n = src.len().min(dst.len());
-    let mut src_chunks = src[..n].chunks_exact(4);
-    let mut dst_chunks = dst[..n].chunks_exact_mut(4);
-    for (sc, dc) in (&mut src_chunks).zip(&mut dst_chunks) {
-        let out = quat_normalize_4_deterministic([sc[0], sc[1], sc[2], sc[3]]);
-        dc.copy_from_slice(&out);
+    let (src_chunks, src_rem) = src[..n].as_chunks::<4>();
+    let (dst_chunks, dst_rem) = dst[..n].as_chunks_mut::<4>();
+    for (&sc, dc) in src_chunks.iter().zip(dst_chunks) {
+        *dc = quat_normalize_4_deterministic(sc);
     }
-    for (s, d) in src_chunks
-        .remainder()
-        .iter()
-        .zip(dst_chunks.into_remainder().iter_mut())
-    {
+    for (s, d) in src_rem.iter().zip(dst_rem) {
         *d = s.normalize_deterministic();
     }
 }
@@ -717,16 +712,12 @@ pub fn quat_from_positive_w_4(xyz: [Vec3A; 4]) -> [Quat; 4] {
 #[inline]
 pub fn quat_from_positive_w_slice(src: &[Vec3A], dst: &mut [Quat]) {
     let n = src.len().min(dst.len());
-    let mut src_chunks = src[..n].chunks_exact(4);
-    let mut dst_chunks = dst[..n].chunks_exact_mut(4);
-    for (sc, dc) in (&mut src_chunks).zip(&mut dst_chunks) {
-        dc.copy_from_slice(&quat_from_positive_w_4([sc[0], sc[1], sc[2], sc[3]]));
+    let (src_chunks, src_rem) = src[..n].as_chunks::<4>();
+    let (dst_chunks, dst_rem) = dst[..n].as_chunks_mut::<4>();
+    for (&sc, dc) in src_chunks.iter().zip(dst_chunks) {
+        *dc = quat_from_positive_w_4(sc);
     }
-    for (s, d) in src_chunks
-        .remainder()
-        .iter()
-        .zip(dst_chunks.into_remainder().iter_mut())
-    {
+    for (s, d) in src_rem.iter().zip(dst_rem) {
         *d = Quat::from_positive_w_a(*s);
     }
 }
@@ -768,22 +759,13 @@ pub fn quat_nlerp_4(start: [Quat; 4], end: [Quat; 4], alpha: f32) -> [Quat; 4] {
 #[inline]
 pub fn quat_nlerp_slice(start: &[Quat], end: &[Quat], alpha: f32, dst: &mut [Quat]) {
     let n = start.len().min(end.len()).min(dst.len());
-    let mut s_ch = start[..n].chunks_exact(4);
-    let mut e_ch = end[..n].chunks_exact(4);
-    let mut d_ch = dst[..n].chunks_exact_mut(4);
-    for ((sc, ec), dc) in (&mut s_ch).zip(&mut e_ch).zip(&mut d_ch) {
-        dc.copy_from_slice(&quat_nlerp_4(
-            [sc[0], sc[1], sc[2], sc[3]],
-            [ec[0], ec[1], ec[2], ec[3]],
-            alpha,
-        ));
+    let (s_ch, s_rem) = start[..n].as_chunks::<4>();
+    let (e_ch, e_rem) = end[..n].as_chunks::<4>();
+    let (d_ch, d_rem) = dst[..n].as_chunks_mut::<4>();
+    for ((&sc, &ec), dc) in s_ch.iter().zip(e_ch).zip(d_ch) {
+        *dc = quat_nlerp_4(sc, ec, alpha);
     }
-    for ((s, e), d) in s_ch
-        .remainder()
-        .iter()
-        .zip(e_ch.remainder().iter())
-        .zip(d_ch.into_remainder().iter_mut())
-    {
+    for ((s, e), d) in s_rem.iter().zip(e_rem).zip(d_rem) {
         *d = s.nlerp_shortest(*e, alpha);
     }
 }
