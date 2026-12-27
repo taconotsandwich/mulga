@@ -149,7 +149,7 @@ jobs:
       - name: Run 14 Kani Rust Verifier proof harnesses
         uses: model-checking/kani-github-action@v1
         with:
-          args: -p mulga -j
+          args: -p mulga -j --output-format=terse
 
       - name: Run Miri Undefined-Behavior Interpreter across mulga, mulga-ffi & mulga-wasm
         env:

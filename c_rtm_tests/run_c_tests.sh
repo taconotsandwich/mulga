@@ -26,7 +26,7 @@ FFI_INC="${WS_ROOT}/crates/mulga-ffi/include"
 case "${TARGET_TRIPLE:-$(uname -s)}" in
     *android*) LINK_LIBS=(-lm -ldl -llog) ;;
     *apple-darwin*|*apple-ios*|Darwin*) LINK_LIBS=(-lpthread -lm) ;;
-    *windows-gnu*|MINGW*|MSYS*|CYGWIN*) LINK_LIBS=(-lpthread -lm -lws2_32 -luserenv -lntdll -lbcrypt) ;;
+    *windows-gnu*|MINGW*|MSYS*|CYGWIN*) LINK_LIBS=(-lpthread -lm -lws2_32 -luserenv -lntdll -lbcrypt -lsynchronization) ;;
     *) LINK_LIBS=(-lpthread -lm -ldl) ;;
 esac
 
