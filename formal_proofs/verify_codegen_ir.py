@@ -398,12 +398,16 @@ def main():
     ap.add_argument("--target-dir", type=pathlib.Path, default=None)
     ap.add_argument("--extra-ffi", action="append", default=[], help="Extra label=path FFI staticlib/cdylib to audit for 0 panics (e.g. ios/android/windows)")
     ap.add_argument("--only-extra-ffi", action="store_true", help="Audit only --extra-ffi artifacts")
+    ap.add_argument("--only-bit-parity", action="store_true", help="Audit only cross-arch bit equivalence (host == WASM simd128)")
     ap.add_argument("--strict-ci", action="store_true", help="Fail hard if any cross target or tool (wasm2wat, node, qemu-aarch64) is missing")
     args = ap.parse_args()
 
     target_dir = args.target_dir if args.target_dir is not None else pathlib.Path(os.environ.get("CARGO_TARGET_DIR", str(WS_ROOT / "target")))
 
     print("Running mulga Multi-ISA SIMD Lowering, Zero-Unwind FFI, Zero-fmaf WASM & Cross-Arch Bit-Equivalence Audit...")
+    if args.only_bit_parity:
+        audit_cross_arch_bit_equivalence(args.strict_ci)
+        return
     if args.extra_ffi:
         objdump_cmd = find_objdump(None)
         if not objdump_cmd:
