@@ -26,7 +26,7 @@ jobs:
             os: ubuntu-24.04-arm
             rustflags: ""
           - label: macOS Apple Silicon (apple-m1 NEON + FP16)
-            os: macos-14
+            os: macos-15
             rustflags: ""
           - label: Windows x64 MSVC (Vectorcall / C ABI)
             os: windows-latest
@@ -171,7 +171,7 @@ jobs:
 
   macos-and-ios:
     name: macOS (Apple Silicon + Intel) & iOS (Device + Simulator)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -239,7 +239,7 @@ jobs:
       - name: Execute C/C++ FFI Suite on Windows (x86_64-pc-windows-gnu)
         shell: msys2 {0}
         run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$(cygpath -u "${CARGO_HOME:-${USERPROFILE}/.cargo}")/bin:$PATH"
           CARGO_BUILD_TARGET=x86_64-pc-windows-gnu CC=gcc CXX=g++ ./c_rtm_tests/run_c_tests.sh
 
   android-arm64-and-x86_64:
